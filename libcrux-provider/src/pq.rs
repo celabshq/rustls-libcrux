@@ -21,7 +21,9 @@ impl SupportedKxGroup for X25519MlKem768 {
         let x25519 = crate::kx::X25519.start()?;
 
         let mut rand = [0u8; mlkem::KEY_GENERATION_SEED_SIZE];
-        rand::rngs::SysRng.try_fill_bytes(&mut rand).unwrap();
+        rand::rngs::SysRng
+            .try_fill_bytes(&mut rand)
+            .map_err(|_| Error::FailedToGetRandomBytes)?;
         let ml_kem = mlkem::mlkem768::generate_key_pair(rand);
 
         let mut combined_pub_key = Vec::with_capacity(COMBINED_PUBKEY_LEN);
@@ -43,10 +45,16 @@ impl SupportedKxGroup for X25519MlKem768 {
         let x25519 = crate::kx::X25519.start_and_complete(share.x25519)?;
 
         let mut rand = [0u8; mlkem::ENCAPS_SEED_SIZE];
-        rand::rngs::SysRng.try_fill_bytes(&mut rand).unwrap();
+        rand::rngs::SysRng
+            .try_fill_bytes(&mut rand)
+            .map_err(|_| Error::FailedToGetRandomBytes)?;
 
         let pk = mlkem::mlkem768::MlKem768PublicKey::try_from(share.ml_kem)
             .map_err(|_| INVALID_KEY_SHARE)?;
+        // FIPS 203 section 7.2: the encapsulation key check (every coefficient below q).
+        if !mlkem::mlkem768::validate_public_key(&pk) {
+            return Err(INVALID_KEY_SHARE);
+        }
         let (ml_kem_share, ml_kem_secret) = mlkem::mlkem768::encapsulate(&pk, rand);
 
         let combined_secret = CombinedSecret::combine(x25519.secret, ml_kem_secret);

@@ -18,3 +18,11 @@ fn agrees_with_aws_lc_rs_in_both_roles() {
         agree(aws, X25519MLKEM768);
     }
 }
+
+#[test]
+fn rejects_invalid_encapsulation_key() {
+    let mut share = X25519MLKEM768.start().unwrap().pub_key().to_vec();
+    // First coefficient 0xfff, at or above q = 3329.
+    share[..2].copy_from_slice(&[0xff, 0xff]);
+    assert!(X25519MLKEM768.start_and_complete(&share).is_err());
+}
