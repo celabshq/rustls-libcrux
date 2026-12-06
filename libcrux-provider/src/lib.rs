@@ -21,7 +21,8 @@ mod pq;
 pub mod sign;
 mod verify;
 
-/// The key exchange groups, for use in another provider's `kx_groups`.
+/// The key exchange groups, for use in another provider's `kx_groups`. With X25519MLKEM768
+/// listed before X25519, a client's X25519 share reuses the hybrid's X25519 key.
 pub mod kx_group {
     use rustls::crypto::SupportedKxGroup;
 
