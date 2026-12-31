@@ -9,6 +9,7 @@ use rustls::{
     ffdhe_groups::FfdheGroup,
     Error, NamedGroup, PeerMisbehaved, ProtocolVersion,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 /// This is the [X25519MLKEM768] key exchange.
 ///
@@ -20,17 +21,19 @@ impl SupportedKxGroup for X25519MlKem768 {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let x25519 = crate::kx::X25519.start()?;
 
-        let mut rand = [0u8; mlkem::KEY_GENERATION_SEED_SIZE];
-        rand::rngs::SysRng.try_fill_bytes(&mut rand).unwrap();
-        let ml_kem = mlkem::mlkem768::generate_key_pair(rand);
+        let mut rand = Zeroizing::new([0u8; mlkem::KEY_GENERATION_SEED_SIZE]);
+        rand::rngs::SysRng
+            .try_fill_bytes(&mut *rand)
+            .map_err(|_| Error::FailedToGetRandomBytes)?;
+        let (private_key, public_key) = mlkem::mlkem768::generate_key_pair(*rand).into_parts();
 
         let mut combined_pub_key = Vec::with_capacity(COMBINED_PUBKEY_LEN);
-        combined_pub_key.extend_from_slice(ml_kem.public_key().as_slice());
+        combined_pub_key.extend_from_slice(public_key.as_slice());
         combined_pub_key.extend_from_slice(x25519.pub_key());
 
         Ok(Box::new(Active {
             x25519,
-            key_pair: Box::new(ml_kem),
+            private_key: WipedKey(private_key),
             combined_pub_key,
         }))
     }
@@ -42,12 +45,18 @@ impl SupportedKxGroup for X25519MlKem768 {
 
         let x25519 = crate::kx::X25519.start_and_complete(share.x25519)?;
 
-        let mut rand = [0u8; mlkem::ENCAPS_SEED_SIZE];
-        rand::rngs::SysRng.try_fill_bytes(&mut rand).unwrap();
+        let mut rand = Zeroizing::new([0u8; mlkem::ENCAPS_SEED_SIZE]);
+        rand::rngs::SysRng
+            .try_fill_bytes(&mut *rand)
+            .map_err(|_| Error::FailedToGetRandomBytes)?;
 
         let pk = mlkem::mlkem768::MlKem768PublicKey::try_from(share.ml_kem)
             .map_err(|_| INVALID_KEY_SHARE)?;
-        let (ml_kem_share, ml_kem_secret) = mlkem::mlkem768::encapsulate(&pk, rand);
+        // FIPS 203 section 7.2: the encapsulation key check (every coefficient below q).
+        if !mlkem::mlkem768::validate_public_key(&pk) {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let (ml_kem_share, ml_kem_secret) = mlkem::mlkem768::encapsulate(&pk, *rand);
 
         let combined_secret = CombinedSecret::combine(x25519.secret, ml_kem_secret);
         let combined_share = CombinedShare::combine(&x25519.pub_key, ml_kem_share);
@@ -74,7 +83,7 @@ impl SupportedKxGroup for X25519MlKem768 {
 
 struct Active {
     x25519: Box<dyn ActiveKeyExchange>,
-    key_pair: Box<mlkem::mlkem768::MlKem768KeyPair>,
+    private_key: WipedKey,
     combined_pub_key: Vec<u8>,
 }
 
@@ -87,7 +96,7 @@ impl ActiveKeyExchange for Active {
         let combined = CombinedSecret::combine(
             self.x25519.complete(ciphertext.x25519)?,
             mlkem::mlkem768::decapsulate(
-                self.key_pair.private_key(),
+                &self.private_key.0,
                 &ciphertext
                     .ml_kem
                     .try_into()
@@ -95,6 +104,17 @@ impl ActiveKeyExchange for Active {
             ),
         );
         Ok(SharedSecret::from(&combined.0[..]))
+    }
+
+    fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
+        Some((self.x25519.group(), self.x25519.pub_key()))
+    }
+
+    fn complete_hybrid_component(
+        self: Box<Self>,
+        peer_pub_key: &[u8],
+    ) -> Result<SharedSecret, Error> {
+        self.x25519.complete(peer_pub_key)
     }
 
     fn pub_key(&self) -> &[u8] {
@@ -142,11 +162,12 @@ impl<'a> ReceivedCiphertext<'a> {
     }
 }
 
-struct CombinedSecret([u8; COMBINED_SHARED_SECRET_LEN]);
+struct CombinedSecret(Zeroizing<[u8; COMBINED_SHARED_SECRET_LEN]>);
 
 impl CombinedSecret {
     fn combine(x25519: SharedSecret, ml_kem: [u8; mlkem::SHARED_SECRET_SIZE]) -> Self {
-        let mut out = CombinedSecret([0u8; COMBINED_SHARED_SECRET_LEN]);
+        let ml_kem = Zeroizing::new(ml_kem);
+        let mut out = CombinedSecret(Zeroizing::new([0u8; COMBINED_SHARED_SECRET_LEN]));
         out.0[..MLKEM768_SECRET_LEN].copy_from_slice(ml_kem.as_slice());
         out.0[MLKEM768_SECRET_LEN..].copy_from_slice(x25519.secret_bytes());
         out
@@ -175,3 +196,12 @@ const MLKEM768_SECRET_LEN: usize = 32;
 const COMBINED_PUBKEY_LEN: usize = MLKEM768_ENCAP_LEN + X25519_LEN;
 const COMBINED_CIPHERTEXT_LEN: usize = MLKEM768_CIPHERTEXT_LEN + X25519_LEN;
 const COMBINED_SHARED_SECRET_LEN: usize = MLKEM768_SECRET_LEN + X25519_LEN;
+
+/// libcrux's private key has no `Drop`: wipe it in place.
+struct WipedKey(mlkem::mlkem768::MlKem768PrivateKey);
+
+impl Drop for WipedKey {
+    fn drop(&mut self) {
+        self.0[0..].zeroize();
+    }
+}

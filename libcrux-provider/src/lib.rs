@@ -21,6 +21,15 @@ mod pq;
 pub mod sign;
 mod verify;
 
+/// The key exchange groups, for use in another provider's `kx_groups`. With X25519MLKEM768
+/// listed before X25519, a client's X25519 share reuses the hybrid's X25519 key.
+pub mod kx_group {
+    use rustls::crypto::SupportedKxGroup;
+
+    pub static X25519MLKEM768: &dyn SupportedKxGroup = &crate::pq::X25519MlKem768;
+    pub static X25519: &dyn SupportedKxGroup = &crate::kx::X25519;
+}
+
 pub fn provider() -> CryptoProvider {
     CryptoProvider {
         cipher_suites: ALL_CIPHER_SUITES.to_vec(),
