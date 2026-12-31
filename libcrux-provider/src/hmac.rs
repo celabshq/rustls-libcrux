@@ -27,8 +27,9 @@ impl crypto::hmac::Key for Sha256HmacKey {
         }
         data.extend_from_slice(last);
 
-        let result = hmac::hmac(hmac::Algorithm::Sha256, &self.0, &data, None);
-        crypto::hmac::Tag::new(&result[..])
+        let mut tag = [0u8; sha2::SHA256_LENGTH];
+        hmac::hmac(hmac::Algorithm::Sha256, &self.0, &data, &mut tag);
+        crypto::hmac::Tag::new(&tag)
     }
 
     fn tag_len(&self) -> usize {

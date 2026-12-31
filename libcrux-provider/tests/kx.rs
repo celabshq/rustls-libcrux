@@ -1,8 +1,9 @@
-//! X25519MLKEM768 against rustls' aws-lc-rs provider, and its X25519 hybrid component.
+//! X25519MLKEM768 and secp384r1 against rustls' aws-lc-rs provider, and the X25519
+//! component of the hybrid.
 
 use rustls::crypto::{aws_lc_rs, SupportedKxGroup};
 use rustls::NamedGroup;
-use rustls_libcrux_provider::kx_group::X25519MLKEM768;
+use rustls_libcrux_provider::kx_group::{SECP384R1, X25519MLKEM768};
 
 fn agree(client: &dyn SupportedKxGroup, server: &dyn SupportedKxGroup) {
     let c = client.start().unwrap();
@@ -17,6 +18,15 @@ fn agrees_with_aws_lc_rs_in_both_roles() {
     for _ in 0..25 {
         agree(X25519MLKEM768, aws);
         agree(aws, X25519MLKEM768);
+    }
+}
+
+#[test]
+fn secp384r1_agrees_with_aws_lc_rs_in_both_roles() {
+    let aws = aws_lc_rs::kx_group::SECP384R1;
+    for _ in 0..25 {
+        agree(SECP384R1, aws);
+        agree(aws, SECP384R1);
     }
 }
 

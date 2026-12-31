@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 use rcgen::Issuer;
+use rustls::crypto::{aws_lc_rs, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{
     ClientConfig, ClientConnection, ConnectionCommon, NamedGroup, RootCertStore, ServerConfig,
@@ -60,7 +61,7 @@ struct Opts<'a> {
 /// Build a provider, optionally restricting it to a single key-exchange group. The
 /// concrete kx types are private to the crate, so we filter the public list on the
 /// `SupportedKxGroup::name()` trait method instead.
-fn provider(kx: Option<NamedGroup>) -> rustls::crypto::CryptoProvider {
+fn provider(kx: Option<NamedGroup>) -> CryptoProvider {
     let mut provider = rustls_libcrux_provider::provider();
     if let Some(want) = kx {
         provider.kx_groups.retain(|g| g.name() == want);
@@ -88,7 +89,18 @@ fn transfer<A, B>(from: &mut ConnectionCommon<A>, to: &mut ConnectionCommon<B>) 
 /// server's signature, the negotiated version/kx match expectations, and that AEAD
 /// encrypt/decrypt round-trips in both directions.
 fn run_handshake(pki: Pki, opts: Opts<'_>) {
-    let server_config = ServerConfig::builder_with_provider(Arc::new(provider(opts.kx)))
+    let (client, server) = (provider(opts.kx), provider(opts.kx));
+    run_handshake_with(pki, opts, client, server);
+}
+
+/// Like [`run_handshake`], but with an explicit provider for each peer.
+fn run_handshake_with(
+    pki: Pki,
+    opts: Opts<'_>,
+    client_provider: CryptoProvider,
+    server_provider: CryptoProvider,
+) {
+    let server_config = ServerConfig::builder_with_provider(Arc::new(server_provider))
         .with_protocol_versions(opts.versions)
         .unwrap()
         .with_no_client_auth()
@@ -97,7 +109,7 @@ fn run_handshake(pki: Pki, opts: Opts<'_>) {
 
     let mut roots = RootCertStore::empty();
     roots.add(pki.ca_cert).unwrap();
-    let client_config = ClientConfig::builder_with_provider(Arc::new(provider(opts.kx)))
+    let client_config = ClientConfig::builder_with_provider(Arc::new(client_provider))
         .with_protocol_versions(opts.versions)
         .unwrap()
         .with_root_certificates(roots)
@@ -214,5 +226,76 @@ fn tls13_x25519mlkem768() {
             versions: &[&rustls::version::TLS13],
             kx: Some(NamedGroup::X25519MLKEM768),
         },
+    );
+}
+
+#[test]
+fn tls13_ecdsa_p384() {
+    // ECDSA P384 signing (sign.rs) + verification (verify.rs).
+    run_handshake(
+        make_pki(&rcgen::PKCS_ECDSA_P384_SHA384),
+        Opts {
+            versions: &[&rustls::version::TLS13],
+            kx: None,
+        },
+    );
+}
+
+#[test]
+fn tls13_secp384r1() {
+    // P384 key exchange (kx.rs).
+    run_handshake(
+        make_pki(&rcgen::PKCS_ECDSA_P256_SHA256),
+        Opts {
+            versions: &[&rustls::version::TLS13],
+            kx: Some(NamedGroup::secp384r1),
+        },
+    );
+}
+
+#[test]
+fn tls12_secp384r1() {
+    // P384 key exchange over the TLS 1.2 handshake path.
+    run_handshake(
+        make_pki(&rcgen::PKCS_RSA_SHA256),
+        Opts {
+            versions: &[&rustls::version::TLS12],
+            kx: Some(NamedGroup::secp384r1),
+        },
+    );
+}
+
+// Interop with an independent implementation: with libcrux on both ends, an error
+// that is symmetric between the peers would go unnoticed.
+
+const P384_ONLY: Opts<'static> = Opts {
+    versions: &[&rustls::version::TLS13],
+    kx: Some(NamedGroup::secp384r1),
+};
+
+fn aws_lc_rs_provider() -> CryptoProvider {
+    CryptoProvider {
+        kx_groups: vec![aws_lc_rs::kx_group::SECP384R1],
+        ..aws_lc_rs::default_provider()
+    }
+}
+
+#[test]
+fn p384_interop_aws_lc_rs_client() {
+    run_handshake_with(
+        make_pki(&rcgen::PKCS_ECDSA_P384_SHA384),
+        P384_ONLY,
+        aws_lc_rs_provider(),
+        provider(P384_ONLY.kx),
+    );
+}
+
+#[test]
+fn p384_interop_aws_lc_rs_server() {
+    run_handshake_with(
+        make_pki(&rcgen::PKCS_ECDSA_P384_SHA384),
+        P384_ONLY,
+        provider(P384_ONLY.kx),
+        aws_lc_rs_provider(),
     );
 }

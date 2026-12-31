@@ -6,15 +6,16 @@ name = "rustls-libcrux-provider"
 version = "0.0.1"
 
 [dependencies]
-rustls = { version = "0.23.44" }
+rustls = { version = "0.23.49" }
 
-libcrux = "0.0.5"
-libcrux-traits = "0.0.8"
+libcrux = "0.0.9"
+libcrux-p384 = { version = "0.0.4", features = ["rand"] }
+libcrux-traits = "0.0.11"
 
-hpke-rs = { version = "0.7", features = ["hazmat"] }
+hpke-rs = { version = "0.8", features = ["hazmat"] }
 
 der = "0.8"
-pkcs1 = "0.7.5"
+pkcs1 = "0.8"
 pkcs8 = "0.11.0"
 pki-types = { package = "rustls-pki-types", version = "1" }
 rand = { version = "0.10", features = ["sys_rng"] }

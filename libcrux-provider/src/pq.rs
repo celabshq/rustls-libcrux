@@ -9,7 +9,7 @@ use rustls::{
     ffdhe_groups::FfdheGroup,
     Error, NamedGroup, PeerMisbehaved, ProtocolVersion,
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 /// This is the [X25519MLKEM768] key exchange.
 ///
@@ -33,7 +33,7 @@ impl SupportedKxGroup for X25519MlKem768 {
 
         Ok(Box::new(Active {
             x25519,
-            private_key: WipedKey(private_key),
+            private_key,
             combined_pub_key,
         }))
     }
@@ -83,7 +83,7 @@ impl SupportedKxGroup for X25519MlKem768 {
 
 struct Active {
     x25519: Box<dyn ActiveKeyExchange>,
-    private_key: WipedKey,
+    private_key: mlkem::mlkem768::MlKem768PrivateKey,
     combined_pub_key: Vec<u8>,
 }
 
@@ -96,7 +96,7 @@ impl ActiveKeyExchange for Active {
         let combined = CombinedSecret::combine(
             self.x25519.complete(ciphertext.x25519)?,
             mlkem::mlkem768::decapsulate(
-                &self.private_key.0,
+                &self.private_key,
                 &ciphertext
                     .ml_kem
                     .try_into()
@@ -196,12 +196,3 @@ const MLKEM768_SECRET_LEN: usize = 32;
 const COMBINED_PUBKEY_LEN: usize = MLKEM768_ENCAP_LEN + X25519_LEN;
 const COMBINED_CIPHERTEXT_LEN: usize = MLKEM768_CIPHERTEXT_LEN + X25519_LEN;
 const COMBINED_SHARED_SECRET_LEN: usize = MLKEM768_SECRET_LEN + X25519_LEN;
-
-/// libcrux's private key has no `Drop`: wipe it in place.
-struct WipedKey(mlkem::mlkem768::MlKem768PrivateKey);
-
-impl Drop for WipedKey {
-    fn drop(&mut self) {
-        self.0[0..].zeroize();
-    }
-}

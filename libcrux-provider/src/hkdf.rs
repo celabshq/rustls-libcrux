@@ -40,8 +40,9 @@ impl crypto::tls13::Hkdf for Sha256HKDF {
     }
 
     fn hmac_sign(&self, key: &crypto::tls13::OkmBlock, message: &[u8]) -> crypto::hmac::Tag {
-        let result = hmac::hmac(hmac::Algorithm::Sha256, key.as_ref(), message, None);
-        crypto::hmac::Tag::new(&result[..])
+        let mut tag = [0u8; SHA2_256_LEN];
+        hmac::hmac(hmac::Algorithm::Sha256, key.as_ref(), message, &mut tag);
+        crypto::hmac::Tag::new(&tag)
     }
 }
 

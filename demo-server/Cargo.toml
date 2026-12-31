@@ -4,11 +4,11 @@ name = "rustls-libcrux-demo-server"
 version = "0.1.0"
 
 [dependencies]
-actix-tls = { version = "3.5.0", features = ["rustls-0_23"] }
-actix-web = { version = "4.15.0", features = ["rustls-0_23"] }
-env_logger = "0.11.11"
+actix-tls = { version = "3.7.0", features = ["rustls-0_23"] }
+actix-web = { version = "4.25.2", features = ["rustls-0_23"] }
+env_logger = "0.11.13"
 handlebars = "6.4.4"
-log = "0.4.34"
-rustls = "0.23.44"
+log = "0.4.35"
+rustls = "0.23.49"
 rustls-libcrux-provider = { workspace = true }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }

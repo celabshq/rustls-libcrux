@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
 use der::oid::Arc as OidArc;
-use der::{Encode, Tag, Tagged};
+use der::{Tag, Tagged};
 use pkcs8::{DecodePrivateKey, KeyError, ObjectIdentifier};
 use rand::rand_core::UnwrapErr;
 use rand::TryRng as _;
@@ -12,13 +12,11 @@ use rustls::sign::{Signer, SigningKey};
 use rustls::{SignatureAlgorithm, SignatureScheme};
 use sec1::EcPrivateKey;
 
-use der::asn1::UintRef;
-
 use libcrux::algorithms::{ecdsa, ed25519, rsapss};
 
 #[derive(Clone, Debug, Copy)]
 pub enum EcdsaSignatureScheme {
-    /// ECDSA backed by the NIST P256 curve. Currently the only NIST curve supported by libcrux
+    /// ECDSA backed by the NIST P256 curve.
     #[allow(non_camel_case_types)]
     ECDSA_NISTP256_SHA256,
 }
@@ -30,6 +28,8 @@ pub enum LibcruxSigningKey {
         hash_algo: rsapss::DigestAlgorithm,
     },
     Ecdsa(ecdsa::p256::PrivateKey, EcdsaSignatureScheme),
+    /// ECDSA backed by the NIST P384 curve, using SHA-384.
+    EcdsaP384(ecdsa::p384::PrivateKey),
     Ed25519([u8; 32]),
 }
 
@@ -65,33 +65,31 @@ impl TryFrom<PrivateKeyDer<'_>> for LibcruxSigningKey {
                             ObjectIdentifier::from_bytes(parameter.value()).unwrap();
                         let parameter_oid_arcs: Vec<OidArc> = parameter_oid.arcs().collect();
 
-                        let (key, scheme) = match parameter_oid_arcs.as_slice() {
-                            [1, 2, 840, 10045, 3, 1, 7] => {
-                                let key_bytes = private_key_info.private_key.as_bytes();
-                                let key: ecdsa::p256::PrivateKey =
-                                    EcPrivateKey::try_from(key_bytes)
-                                        .map_err(|_| pkcs8::Error::KeyMalformed(KeyError::Invalid))?
-                                        .private_key
-                                        .try_into()
-                                        .map_err(|_| {
-                                            pkcs8::Error::KeyMalformed(KeyError::Invalid)
-                                        })?;
+                        let key_bytes = private_key_info.private_key.as_bytes();
+                        let scalar = EcPrivateKey::try_from(key_bytes)
+                            .map_err(|_| pkcs8::Error::KeyMalformed(KeyError::Invalid))?
+                            .private_key;
 
-                                (key, EcdsaSignatureScheme::ECDSA_NISTP256_SHA256)
-                            }
-                            // [1, 3, 132, 0, 34] => EcdsaSignatureScheme::ECDSA_NISTP384_SHA384,
-                            // [1, 3, 132, 0, 35] => EcdsaSignatureScheme::ECDSA_NISTP521_SHA512,
-                            _ => return Err(pkcs8::Error::KeyMalformed(KeyError::Invalid)),
-                        };
-
-                        Ok(Self::Ecdsa(key, scheme))
+                        match parameter_oid_arcs.as_slice() {
+                            // `secp256r1`
+                            [1, 2, 840, 10045, 3, 1, 7] => scalar
+                                .try_into()
+                                .map(|key| {
+                                    Self::Ecdsa(key, EcdsaSignatureScheme::ECDSA_NISTP256_SHA256)
+                                })
+                                .map_err(|_| pkcs8::Error::KeyMalformed(KeyError::Invalid)),
+                            // `secp384r1`
+                            [1, 3, 132, 0, 34] => scalar
+                                .try_into()
+                                .map(Self::EcdsaP384)
+                                .map_err(|_| pkcs8::Error::KeyMalformed(KeyError::Invalid)),
+                            _ => Err(pkcs8::Error::KeyMalformed(KeyError::Invalid)),
+                        }
                     }
                     // `rsaEncryption` from RFC3279 / PKCS#1
                     [1, 2, 840, 113549, 1, 1, 1] => {
-                        // `pkcs1` uses der 0.7, so decode from the raw key bytes with its
-                        // own reader rather than passing our der 0.8 decoder.
                         let key_bytes = private_key_info.private_key.as_bytes();
-                        let rsa_priv_key = pkcs1::RsaPrivateKey::try_from(key_bytes)
+                        let rsa_priv_key = pkcs1::RsaPrivateKeyRef::try_from(key_bytes)
                             .map_err(|_| pkcs8::Error::KeyMalformed(KeyError::Invalid))?;
 
                         if !matches!(rsa_priv_key.public_exponent.as_bytes(), [1, 0, 1]) {
@@ -133,6 +131,10 @@ impl core::fmt::Debug for LibcruxSigningKey {
                 .field("private_key", &"<redacted>")
                 .field("scheme", scheme)
                 .finish(),
+            LibcruxSigningKey::EcdsaP384(_) => f
+                .debug_struct("EcdsaP384")
+                .field("private_key", &"<redacted>")
+                .finish(),
             LibcruxSigningKey::Ed25519(_) => f
                 .debug_struct("Ed25519")
                 .field("private_key", &"<redacted>")
@@ -148,6 +150,11 @@ impl Clone for LibcruxSigningKey {
                 let key_slice: &[u8; 32] = key.as_ref();
                 let key = ecdsa::p256::PrivateKey::try_from(key_slice).unwrap();
                 LibcruxSigningKey::Ecdsa(key, *scheme)
+            }
+            LibcruxSigningKey::EcdsaP384(key) => {
+                let key_slice: &[u8; 48] = key.as_ref();
+                let key = ecdsa::p384::PrivateKey::try_from(key_slice).unwrap();
+                LibcruxSigningKey::EcdsaP384(key)
             }
             LibcruxSigningKey::Ed25519(key) => LibcruxSigningKey::Ed25519(*key),
             LibcruxSigningKey::RsaPss { n, d, hash_algo } => LibcruxSigningKey::RsaPss {
@@ -170,7 +177,9 @@ impl SigningKey for LibcruxSigningKey {
     fn algorithm(&self) -> SignatureAlgorithm {
         match self {
             LibcruxSigningKey::RsaPss { .. } => SignatureAlgorithm::RSA,
-            LibcruxSigningKey::Ecdsa(_, _) => SignatureAlgorithm::ECDSA,
+            LibcruxSigningKey::Ecdsa(_, _) | LibcruxSigningKey::EcdsaP384(_) => {
+                SignatureAlgorithm::ECDSA
+            }
             LibcruxSigningKey::Ed25519(_) => SignatureAlgorithm::ED25519,
         }
     }
@@ -197,23 +206,26 @@ impl Signer for LibcruxSigningKey {
                 Ok(sig)
             }
 
-            LibcruxSigningKey::Ecdsa(private_key, scheme) => {
-                match scheme {
-                    EcdsaSignatureScheme::ECDSA_NISTP256_SHA256 => {
-                        let mut rng = UnwrapErr(rand::rngs::SysRng);
-                        let alg = ecdsa::DigestAlgorithm::Sha256;
-                        let nonce = ecdsa::p256::Nonce::random(&mut rng)
-                            .map_err(|_| rustls::Error::General(String::from("signing error")))?;
-                        let sig = ecdsa::p256::sign(alg, message, private_key, &nonce)
-                            .map_err(|_| rustls::Error::General(String::from("signing error")))?;
-                        der_encode_ecdsa_signature(&sig).map_err(|_| {
-                            rustls::Error::General(String::from(
-                                "error der encoding ecdsa signature",
-                            ))
-                        })
-                    } // EcdsaSignatureScheme::ECDSA_NISTP384_SHA384 => todo!(),
-                      // EcdsaSignatureScheme::ECDSA_NISTP521_SHA512 => todo!(),
+            LibcruxSigningKey::Ecdsa(private_key, scheme) => match scheme {
+                EcdsaSignatureScheme::ECDSA_NISTP256_SHA256 => {
+                    let mut rng = UnwrapErr(rand::rngs::SysRng);
+                    let alg = ecdsa::DigestAlgorithm::Sha256;
+                    let nonce = ecdsa::p256::Nonce::random(&mut rng)
+                        .map_err(|_| rustls::Error::General(String::from("signing error")))?;
+                    let sig = ecdsa::p256::sign(alg, message, private_key, &nonce)
+                        .map_err(|_| rustls::Error::General(String::from("signing error")))?;
+                    Ok(sig.to_der().to_vec())
                 }
+            },
+
+            LibcruxSigningKey::EcdsaP384(private_key) => {
+                let mut rng = UnwrapErr(rand::rngs::SysRng);
+                let alg = ecdsa::DigestAlgorithm::Sha384;
+                let nonce = ecdsa::p384::Nonce::random(&mut rng)
+                    .map_err(|_| rustls::Error::General(String::from("signing error")))?;
+                let sig = ecdsa::p384::sign(alg, message, private_key, &nonce)
+                    .map_err(|_| rustls::Error::General(String::from("signing error")))?;
+                Ok(sig.to_der().to_vec())
             }
 
             LibcruxSigningKey::Ed25519(sk) => ed25519::sign(message, sk)
@@ -239,32 +251,8 @@ impl Signer for LibcruxSigningKey {
             LibcruxSigningKey::Ecdsa(_, EcdsaSignatureScheme::ECDSA_NISTP256_SHA256) => {
                 SignatureScheme::ECDSA_NISTP256_SHA256
             }
-            // LibcruxSigningKey::Ecdsa(_, EcdsaSignatureScheme::ECDSA_NISTP384_SHA384) => {
-            //     SignatureScheme::ECDSA_NISTP384_SHA384
-            // }
-            // LibcruxSigningKey::Ecdsa(_, EcdsaSignatureScheme::ECDSA_NISTP521_SHA512) => {
-            //     SignatureScheme::ECDSA_NISTP521_SHA512
-            // }
+            LibcruxSigningKey::EcdsaP384(_) => SignatureScheme::ECDSA_NISTP384_SHA384,
             LibcruxSigningKey::Ed25519(_) => SignatureScheme::ED25519,
         }
     }
-}
-
-// copied from ecdsa crate, where it wasn't public
-/// Create an ASN.1 DER encoded signature from big endian `r` and `s` scalar
-/// components.
-fn der_encode_ecdsa_signature(sig: &ecdsa::p256::Signature) -> der::Result<Vec<u8>> {
-    let (r, s) = sig.as_bytes();
-    let r = UintRef::new(r)?;
-    let s = UintRef::new(s)?;
-
-    let mut bytes = [0u8; 73];
-    let mut writer = der::SliceWriter::new(&mut bytes);
-
-    writer.sequence((r.encoded_len()? + s.encoded_len()?)?, |seq| {
-        seq.encode(&r)?;
-        seq.encode(&s)
-    })?;
-
-    Ok(writer.finish()?.to_vec())
 }
