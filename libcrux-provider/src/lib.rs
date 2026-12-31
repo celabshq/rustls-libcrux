@@ -28,6 +28,7 @@ pub mod kx_group {
 
     pub static X25519MLKEM768: &dyn SupportedKxGroup = &crate::pq::X25519MlKem768;
     pub static X25519: &dyn SupportedKxGroup = &crate::kx::X25519;
+    pub static SECP384R1: &dyn SupportedKxGroup = &crate::kx::Secp384r1;
 }
 
 pub fn provider() -> CryptoProvider {
