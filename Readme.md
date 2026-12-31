@@ -19,9 +19,9 @@ libcrux-enabled Rustls config into actix-web to provide an example HTTPS server.
 
 - **Protocols:** TLS 1.3 and TLS 1.2
 - **Cipher suite:** ChaCha20-Poly1305
-- **Key exchange:** X25519 and X25519MLKEM768 (post-quantum hybrid)
-- **Signing (server):** ECDSA-P256, Ed25519, RSA-PSS
-- **Signature verification:** ECDSA-P256, Ed25519, RSA-PSS, and RSA-PKCS#1v1.5
+- **Key exchange:** X25519MLKEM768 (post-quantum hybrid), X25519, and secp384r1
+- **Signing (server):** ECDSA-P256, ECDSA-P384, Ed25519, RSA-PSS
+- **Signature verification:** ECDSA-P256, ECDSA-P384, Ed25519, RSA-PSS, and RSA-PKCS#1v1.5
 
 ## Build & test
 

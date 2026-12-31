@@ -17,11 +17,14 @@ use rustls::Error;
 
 /// All supported HPKE suites.
 ///
-/// Note: hpke-rs w/ rust-crypto does not support P-384 and P-521 DH KEMs.
+/// Note: the libcrux provider of hpke-rs does not support the P-521 DH KEM.
 pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
     DHKEM_P256_HKDF_SHA256_AES_128,
     DHKEM_P256_HKDF_SHA256_AES_256,
     DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305,
+    DHKEM_P384_HKDF_SHA384_AES_128,
+    DHKEM_P384_HKDF_SHA384_AES_256,
+    DHKEM_P384_HKDF_SHA384_CHACHA20_POLY1305,
     DHKEM_X25519_HKDF_SHA256_AES_128,
     DHKEM_X25519_HKDF_SHA256_AES_256,
     DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
@@ -44,6 +47,24 @@ pub static DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305: &LibcruxHpkeConfig = &Libcr
     mode: hpke::Mode::Base,
     kem: hpke::hpke_types::KemAlgorithm::DhKemP256,
     kdf: hpke::hpke_types::KdfAlgorithm::HkdfSha256,
+    aead: hpke::hpke_types::AeadAlgorithm::ChaCha20Poly1305,
+};
+pub static DHKEM_P384_HKDF_SHA384_AES_128: &LibcruxHpkeConfig = &LibcruxHpkeConfig {
+    mode: hpke::Mode::Base,
+    kem: hpke::hpke_types::KemAlgorithm::DhKemP384,
+    kdf: hpke::hpke_types::KdfAlgorithm::HkdfSha384,
+    aead: hpke::hpke_types::AeadAlgorithm::Aes128Gcm,
+};
+pub static DHKEM_P384_HKDF_SHA384_AES_256: &LibcruxHpkeConfig = &LibcruxHpkeConfig {
+    mode: hpke::Mode::Base,
+    kem: hpke::hpke_types::KemAlgorithm::DhKemP384,
+    kdf: hpke::hpke_types::KdfAlgorithm::HkdfSha384,
+    aead: hpke::hpke_types::AeadAlgorithm::Aes256Gcm,
+};
+pub static DHKEM_P384_HKDF_SHA384_CHACHA20_POLY1305: &LibcruxHpkeConfig = &LibcruxHpkeConfig {
+    mode: hpke::Mode::Base,
+    kem: hpke::hpke_types::KemAlgorithm::DhKemP384,
+    kdf: hpke::hpke_types::KdfAlgorithm::HkdfSha384,
     aead: hpke::hpke_types::AeadAlgorithm::ChaCha20Poly1305,
 };
 pub static DHKEM_X25519_HKDF_SHA256_AES_128: &LibcruxHpkeConfig = &LibcruxHpkeConfig {
@@ -205,6 +226,7 @@ impl Hpke for LibcruxHpkeConfig {
             hpke::hpke_types::KdfAlgorithm::HkdfSha256 => HpkeKdfId::HKDF_SHA256,
             hpke::hpke_types::KdfAlgorithm::HkdfSha384 => HpkeKdfId::HKDF_SHA384,
             hpke::hpke_types::KdfAlgorithm::HkdfSha512 => HpkeKdfId::HKDF_SHA512,
+            _ => unimplemented!(),
         };
 
         let aead_id = match self.aead {

@@ -15,6 +15,7 @@ pub static ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
         RSA_PSS_SHA512,
         ED25519,
         ECDSA_P256_SHA256,
+        ECDSA_P384_SHA384,
         AWS_LC_RSA_PKCS1_SHA256,
     ],
     mapping: &[
@@ -23,6 +24,7 @@ pub static ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
         (SignatureScheme::RSA_PSS_SHA512, &[RSA_PSS_SHA512]),
         (SignatureScheme::ED25519, &[ED25519]),
         (SignatureScheme::ECDSA_NISTP256_SHA256, &[ECDSA_P256_SHA256]),
+        (SignatureScheme::ECDSA_NISTP384_SHA384, &[ECDSA_P384_SHA384]),
         (
             SignatureScheme::RSA_PKCS1_SHA256,
             &[AWS_LC_RSA_PKCS1_SHA256],
@@ -44,6 +46,8 @@ static ED25519: &dyn SignatureVerificationAlgorithm = &Ed25519Verify;
 static ECDSA_P256_SHA256: &dyn SignatureVerificationAlgorithm =
     &EcdsaP256Verify(ecdsa::DigestAlgorithm::Sha256);
 
+static ECDSA_P384_SHA384: &dyn SignatureVerificationAlgorithm = &EcdsaP384Verify;
+
 #[derive(Debug, Clone, Copy)]
 struct EcdsaP256Verify(ecdsa::DigestAlgorithm);
 
@@ -54,11 +58,8 @@ impl SignatureVerificationAlgorithm for EcdsaP256Verify {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
-        let mut decoder = der::SliceReader::new(signature).map_err(|_| InvalidSignature)?;
-        let sig: DerEcdsaSignature = decoder.decode().map_err(|_| InvalidSignature)?;
-        let r = scalar_to_fixed_32(sig.r.as_bytes())?;
-        let s = scalar_to_fixed_32(sig.s.as_bytes())?;
-        let signature = ecdsa::p256::Signature::from_raw(r, s);
+        let signature =
+            ecdsa::p256::Signature::from_der(signature).map_err(|_| InvalidSignature)?;
         let public_key =
             ecdsa::p256::PublicKey::try_from(public_key).map_err(|_| InvalidSignature)?;
         let alg = ecdsa::DigestAlgorithm::Sha256;
@@ -76,6 +77,33 @@ impl SignatureVerificationAlgorithm for EcdsaP256Verify {
             ecdsa::DigestAlgorithm::Sha384 => alg_id::ECDSA_SHA384,
             ecdsa::DigestAlgorithm::Sha512 => alg_id::ECDSA_SHA512,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EcdsaP384Verify;
+
+impl SignatureVerificationAlgorithm for EcdsaP384Verify {
+    fn verify_signature(
+        &self,
+        public_key: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), InvalidSignature> {
+        let signature =
+            ecdsa::p384::Signature::from_der(signature).map_err(|_| InvalidSignature)?;
+        let public_key =
+            ecdsa::p384::PublicKey::try_from(public_key).map_err(|_| InvalidSignature)?;
+        let alg = ecdsa::DigestAlgorithm::Sha384;
+        ecdsa::p384::verify(alg, message, &signature, &public_key).map_err(|_| InvalidSignature)
+    }
+
+    fn public_key_alg_id(&self) -> AlgorithmIdentifier {
+        alg_id::ECDSA_P384
+    }
+
+    fn signature_alg_id(&self) -> AlgorithmIdentifier {
+        alg_id::ECDSA_SHA384
     }
 }
 
@@ -156,43 +184,4 @@ fn decode_spki_spk(spki_spk: &[u8]) -> Result<rsapss::VarLenPublicKey<'_>, Inval
     }
 
     rsapss::VarLenPublicKey::try_from(n_bytes).map_err(|_| InvalidSignature)
-}
-
-/// Normalize a DER INTEGER's content bytes into a fixed-length 32-byte
-/// big-endian scalar, as required by the raw P256 signature representation.
-///
-/// DER INTEGER encoding may prepend a `0x00` sign byte when the high bit is
-/// set (making the content 33 bytes) or omit leading zero bytes for small
-/// values (making it shorter). Both cases must be normalized back to exactly
-/// 32 bytes, otherwise the signature is spuriously rejected.
-fn scalar_to_fixed_32(bytes: &[u8]) -> Result<[u8; 32], InvalidSignature> {
-    // Strip a single leading zero sign byte, if present.
-    let bytes = match bytes {
-        [0x00, rest @ ..] => rest,
-        other => other,
-    };
-    if bytes.len() > 32 {
-        return Err(InvalidSignature);
-    }
-    let mut out = [0u8; 32];
-    out[32 - bytes.len()..].copy_from_slice(bytes);
-    Ok(out)
-}
-
-struct DerEcdsaSignature {
-    r: der::asn1::Int,
-    s: der::asn1::Int,
-}
-
-impl<'a> der::Decode<'a> for DerEcdsaSignature {
-    type Error = der::Error;
-
-    fn decode<R: der::Reader<'a>>(decoder: &mut R) -> der::Result<Self> {
-        decoder.sequence(|decoder| {
-            Ok(Self {
-                r: decoder.decode()?,
-                s: decoder.decode()?,
-            })
-        })
-    }
 }
